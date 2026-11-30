@@ -135,7 +135,9 @@ async function aesKey(pw, salt, iter) {
 }
 async function decrypt(blob, pw) {
   const key = await aesKey(pw, b64d(blob.salt), blob.iter);
-  return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name: "AES-GCM", iv: b64d(blob.iv)}, key, b64d(blob.ct))));
+  const text = new TextDecoder().decode(await crypto.subtle.decrypt({name: "AES-GCM", iv: b64d(blob.iv)}, key, b64d(blob.ct)));
+  try { return JSON.parse(text); }
+  catch (e) { return JSON.parse(text.replace(/-?\bInfinity\b|\bNaN\b/g, "null")); }  // older files could contain NaN
 }
 async function encrypt(obj, pw) {
   const salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12)), iter = 310000;
@@ -947,8 +949,12 @@ function start(d) {
 let BLOB = null;
 async function unlock(pw, remember) {
   let d;
+  if (!BLOB) { $("lockmsg").textContent = "Still loading today's data, try again in a moment."; return; }
   try { d = await decrypt(BLOB, pw); }
-  catch { $("lockmsg").textContent = "Wrong password."; store.del("dash_pw"); return; }
+  catch (err) {
+    if (err && err.name === "OperationError") { $("lockmsg").textContent = "Wrong password."; store.del("dash_pw"); return; }
+    $("lockmsg").innerHTML = `Password is correct, but the data file couldn't be read: <b>${esc(err.message)}</b>. Send this message to get it fixed.`; return;
+  }
   PW = pw; if (remember) store.set("dash_pw", pw);
   try { start(d); }
   catch (err) {
