@@ -9,6 +9,7 @@ import base64
 import io
 import json
 import os
+import time
 import sys
 import zipfile
 from datetime import datetime, timedelta, timezone
@@ -64,8 +65,25 @@ def read_enc(name, password, default=None):
     return json.loads(decrypt(json.loads(p.read_text()), password))
 
 
+def clean_json(o):
+    """NaN / Infinity aren't valid JSON: browsers refuse the whole file. Turn them into null (shown as '–')."""
+    if isinstance(o, dict):
+        return {k: clean_json(v) for k, v in o.items()}
+    if isinstance(o, (list, tuple)):
+        return [clean_json(v) for v in o]
+    if isinstance(o, float) and (o != o or o in (float("inf"), float("-inf"))):
+        return None
+    if hasattr(o, "item") and not isinstance(o, (str, bytes)):  # numpy numbers
+        try:
+            return clean_json(o.item())
+        except Exception:
+            return o
+    return o
+
+
 def write_enc(name, obj, password):
-    (ROOT / name).write_text(json.dumps(encrypt(json.dumps(obj, default=float, separators=(",", ":")), password)))
+    text = json.dumps(clean_json(obj), default=float, separators=(",", ":"), allow_nan=False)
+    (ROOT / name).write_text(json.dumps(encrypt(text, password)))
 
 
 # ---------------------------------------------------------------- indicators
