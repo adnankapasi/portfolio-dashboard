@@ -329,7 +329,6 @@ DEEPAKNTR,Chemicals,Small
 DELHIVERY,Services,Small
 DEVYANI,Consumer Services,Small
 LALPATHLAB,Healthcare,Small
-DUMMYHEG,Capital Goods,Small
 EIDPARRY,Fast Moving Consumer Goods,Small
 EIHOTEL,Consumer Services,Small
 ELECON,Capital Goods,Small
@@ -356,6 +355,7 @@ GESHIP,Services,Small
 GMDCLTD,Metals & Mining,Small
 HBLENGINE,Capital Goods,Small
 HEGAM,Capital Goods,Small
+HEGRAPHITE,Capital Goods,Small
 HFCL,Telecommunication,Small
 HSCL,Chemicals,Small
 HOMEFIRST,Financial Services,Small
