@@ -265,17 +265,37 @@ def listings_today(s, today):
     for x in past:
         if str(x.get("series") or x.get("securityType") or "").upper() in ("SME", "ST"):
             continue
-        if pdate(x.get("listingDate")) == today:
+        sym = str(x.get("symbol") or "")
+        if pdate(x.get("listingDate")) == today and sym[:1].isalpha():  # skip bonds/NCDs like 115AFIL28B
             out.append({"symbol": x.get("symbol"), "name": x.get("companyName") or x.get("symbol"),
                         "price": price_band(x.get("issuePrice") or x.get("priceRange"))})
     return out
 
 
 def quote(s, symbol):
-    q = get_json(s, f"/api/quote-equity?symbol={symbol}") or {}
-    p = q.get("priceInfo") or {}
-    o, l = num(p.get("open")), num(p.get("lastPrice"))
-    return (o if o and o == o else None), (l if l and l == l else None)
+    """Listing-day open and latest price. NSE first (with the quote page as referer), then Yahoo 1-minute bars."""
+    try:
+        s.get(f"{NSE}/get-quotes/equity?symbol={symbol}", timeout=15)
+        r = s.get(f"{NSE}/api/quote-equity?symbol={symbol}", timeout=20,
+                  headers={"Referer": f"{NSE}/get-quotes/equity?symbol={symbol}"})
+        if r.status_code == 200:
+            p = r.json().get("priceInfo") or {}
+            o, l = num(p.get("open")), num(p.get("lastPrice"))
+            if o and o == o:
+                return o, (l if l and l == l else None)
+        else:
+            print(f"NSE quote {symbol}: HTTP {r.status_code}, trying Yahoo")
+    except Exception as ex:
+        print(f"NSE quote {symbol}: {ex}, trying Yahoo")
+    try:
+        import yfinance as yf
+        h = yf.Ticker(f"{symbol}.NS").history(period="1d", interval="1m", auto_adjust=False)
+        if h is not None and not h.empty and h.index[0].date() == datetime.now(IST).date():
+            return float(h["Open"].iloc[0]), float(h["Close"].iloc[-1])
+        print(f"Yahoo {symbol}: no trades today yet")
+    except Exception as ex:
+        print(f"Yahoo {symbol}: {ex}")
+    return None, None
 
 
 def run_listing(st, send, head, section, table, e, footer, pc):
