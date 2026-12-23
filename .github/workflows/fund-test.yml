@@ -1,0 +1,28 @@
+name: Fundamentals test
+
+# Manual only: Actions -> Fundamentals test -> Run workflow. Saves fund_test_summary.md.
+on:
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install requests
+      - run: pip install niftyterminal || echo "niftyterminal could not be installed"
+      - run: python scripts/fund_test.py
+      - name: Save result
+        run: |
+          git config user.name "dashboard-bot"; git config user.email "dashboard-bot@users.noreply.github.com"
+          git add fund_test_summary.md
+          git diff --cached --quiet && exit 0
+          git commit -m "Fundamentals test result"
+          git pull --rebase -q || true
+          git push
