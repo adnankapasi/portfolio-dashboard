@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parent.parent
 NSE = "https://www.nseindia.com"
 HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36",
            "Accept": "application/json,text/html,*/*", "Accept-Language": "en-US,en;q=0.9"}
-STOCKS = ["TCS", "TITAN", "HDFCBANK", "ASIANPAINT", "DIXON"]
+STOCKS = ["TCS", "TITAN", "HDFCBANK"]
 OUT = []
 
 
@@ -100,12 +100,34 @@ def nse_direct():
         xb = [x for x in rows if str(x.get("xbrl") or "").startswith("http")]
         log(f"- Filings with an XBRL file link: **{len(xb)} of {len(rows)}**")
         log(f"- Sample filing: `{json.dumps(rows[0], default=str)[:400]}`")
-        for pick in (xb[:1] + xb[-1:]) if xb else []:
+        real = [x for x in rows if str(x.get("xbrl") or "").startswith("http") and not str(x.get("xbrl")).rstrip("/").endswith("-")]
+        byyear = {}
+        for x in rows:
+            p = pdate(x.get("toDate"))
+            if p:
+                ok = x in real
+                y = byyear.setdefault(p.year, [0, 0]); y[0] += ok; y[1] += 1
+        log("- Readable data file by year (have/total): " + ", ".join(f"{y}: {a}/{b}" for y, (a, b) in sorted(byyear.items())))
+        types = {}
+        for x in rows:
+            k = f"{x.get('consolidated')}/{x.get('period')}"
+            types[k] = types.get(k, 0) + 1
+        log(f"- Filing types: {types}")
+        first_real = min((pdate(x.get('toDate')) for x in real if pdate(x.get('toDate'))), default=None)
+        mid = [x for x in real if pdate(x.get("toDate")) and pdate(x.get("toDate")).year == (first_real.year if first_real else 0)]
+        for pick in (real[:1] + mid[:1]) if real else []:
             x = get(s, pick["xbrl"])
             if x is None:
                 log(f"- XBRL {pick.get('toDate')}: download refused"); continue
             vals = read_xbrl(x.text)
             log(f"- XBRL for quarter {pick.get('toDate')}: read {vals or 'nothing (tags differ: needs a closer look)'}")
+        for ep in (f"/api/integrated-filing-results?index=equities&symbol={sym}&period=Quarterly",
+                   f"/api/corporates-financial-results?index=equities&symbol={sym}&period=Quarterly&from_date=01-01-2025&to_date=23-12-2026",
+                   f"/api/integrated-filing?index=equities&symbol={sym}"):
+            r2 = get(s, NSE + ep, tries=1)
+            if r2:
+                t = r2.text
+                log(f"- `{ep.split('?')[0]}` ({'dated' if 'from_date' in ep else 'plain'}): {len(t)} chars · 2025/2026 mentioned: {('2025' in t) or ('2026' in t)} · start `{t[:200]}`")
         log("")
         time.sleep(2)
 
@@ -118,8 +140,9 @@ def library():
         log(f"Not installed / import failed: {ex}"); return
     names = [n for n in dir(nt) if not n.startswith("_")]
     log(f"Functions: `{', '.join(names)}`\n")
-    fin = [n for n in names if re.search(r"financ|result|fundament", n, re.I)]
-    for n in fin[:4]:
+    import inspect
+    fin = ["get_stock_financials", "get_stock_balance_sheet", "get_stock_cash_flow"]
+    for n in fin:
         f = getattr(nt, n)
         if not callable(f):
             continue
@@ -131,8 +154,13 @@ def library():
         for args in (("TCS",), ()):
             try:
                 res = f(*args)
+                if inspect.iscoroutine(res):
+                    import asyncio
+                    res = asyncio.run(res)
                 txt = json.dumps(res, default=str)
-                log(f"  - {n}{args}: {len(txt)} characters · start: `{txt[:300]}`")
+                log(f"  - {n}{args}: {len(txt)} characters · start: `{txt[:600]}`")
+                dates = sorted(set(re.findall(r"(20\d\d-\d\d-\d\d|\d\d-[A-Z][a-z]{2}-20\d\d)", txt)))
+                log(f"  - dates found: {len(dates)} · first {dates[:3]} · last {dates[-3:]}")
                 break
             except TypeError:
                 continue
