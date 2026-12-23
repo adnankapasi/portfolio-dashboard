@@ -1,0 +1,41 @@
+name: Fundamentals download
+
+# Manual only: Actions -> Fundamentals download -> Run workflow. Run it again until
+# fundamentals/_progress.md says all done. Each run carries on where the last one stopped.
+on:
+  workflow_dispatch:
+    inputs:
+      batch:
+        description: "How many stocks this run (40 takes about 1-1.5 hours)"
+        default: "40"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fund-download
+  cancel-in-progress: false
+
+jobs:
+  download:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install requests pandas
+      - run: python scripts/fund_download.py
+        env:
+          BATCH: ${{ github.event.inputs.batch }}
+          MAX_MINUTES: "300"
+      - name: Save downloaded data
+        if: always()
+        run: |
+          git config user.name "dashboard-bot"; git config user.email "dashboard-bot@users.noreply.github.com"
+          git add fundamentals
+          git diff --cached --quiet && exit 0
+          git commit -m "Fundamentals download"
+          for i in 1 2 3; do git pull --rebase -q && git push -q && exit 0; sleep 5; done
+          exit 1
