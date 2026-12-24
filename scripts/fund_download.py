@@ -128,8 +128,9 @@ def parse_html_table(text):
     scale = 0
     for cells in rows:
         if any("rounding" in c.lower() for c in cells):
-            unit = " ".join(cells).lower()
-            scale = next((v for k, v in SCALE.items() if k in unit), 0)
+            unit = " ".join(cells[1:]).lower() or " ".join(cells).lower()
+            scale = 0 if re.search(r"actual|rupees?\b(?!.*(lakh|crore|million|thousand))", unit) else \
+                next((v for k, v in SCALE.items() if k in unit), 0)
             break
     out = {}
     for key, pats in LABELS.items():
@@ -143,7 +144,9 @@ def parse_html_table(text):
                     neg = v.startswith("(") and v.endswith(")")
                     v = v.strip("()")
                     if re.fullmatch(r"-?\d+(\.\d+)?", v):
-                        x = float(v) * (1 if key == "eps" else 10 ** scale)
+                        digits = len(v.lstrip("-").split(".")[0])
+                        # 10+ digits is already in rupees: no company reports ₹10 lakh crore a quarter in lakhs
+                        x = float(v) * (1 if key == "eps" or digits >= 10 else 10 ** scale)
                         out[key] = -x if neg else x
                         break
                 if key in out:
@@ -284,7 +287,8 @@ def ok(d):
     """Good enough: at least 12 quarters with profit figures, and the 2025+ results read too."""
     qs = d.get("quarters", [])
     new = [q for q in qs if q.get("format") == "integrated" and "GOVERNANCE" not in str(q.get("source", "")).upper()]
-    return sum(1 for q in qs if q.get("profit") is not None) >= 12 and all(q.get("profit") is not None for q in new)
+    sane = all(abs(q.get(k) or 0) < 1e15 for q in qs for k in ("revenue", "total_income", "profit"))  # < ₹1 crore crore
+    return sum(1 for q in qs if q.get("profit") is not None) >= 12 and all(q.get("profit") is not None for q in new) and sane
 
 
 # ------------------------------------------------------------------ main
@@ -302,7 +306,7 @@ def main():
             todo.append(s)
     print(f"Large + mid caps: {len(syms)} · already done: {len(done)} · to do: {len(todo)} · this run: up to {BATCH}")
     nse = Nse()
-    ran = 0
+    ran = newly = 0
     for s in todo[:BATCH]:
         if minutes() > MAX_MINUTES:
             print("Time limit reached, stopping here (next run carries on)."); break
@@ -318,6 +322,7 @@ def main():
         print(f"{s:<12} {n:>3} quarters with profit · {first} to {last} · {', '.join(d['notes']) or 'ok'}  [{minutes():.0f} min]")
         (done if ok(d) else failed).append(s)
         ran += 1
+        newly += ok(d)
     dbg = []
     for s in syms[:]:
         p = OUT / f"{s}.json"
@@ -338,6 +343,11 @@ def main():
     lines += ["Run the workflow again until 'Still to do' is 0 (a few may stay incomplete: new listings with little history)."
               if left else "✅ All done."]
     (OUT / "_progress.md").write_text("\n".join(lines))
+    # tell the workflow whether to start another run: only if work is left AND this run got something done
+    retry_only = set(left) <= set(failed)  # nothing new left, only stubborn ones
+    go = bool(left) and newly > 0 and not retry_only
+    (OUT / "_continue").write_text("yes" if go else "no")
+    print(f"Newly completed this run: {newly}. Start another run: {'yes' if go else 'no'}")
     print("\n".join(lines))
 
 
