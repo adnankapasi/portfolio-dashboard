@@ -105,25 +105,36 @@ def parse_xbrl(text):
     return out
 
 
+ELEM = re.compile(r'<([\w:.-]+)\b([^>]*?\bname\s*=\s*"[\w.-]+:(\w+)"[^>]*)>(.*?)</\1\s*>', re.S | re.I)
+
+
 def parse_ixbrl(text):
-    """Inline XBRL (integrated filings): <ix:nonFraction name="x:Tag" scale=".." sign="-">1,234</ix:nonFraction>."""
+    """Inline XBRL (integrated filings). Accepts any element with name="prefix:Tag" (ix:nonFraction etc.)."""
+    found = {}
+    for m in ELEM.finditer(text):
+        local = m.group(3)
+        if local not in found:
+            found[local] = (m.group(2), m.group(4))
     out = {}
     for k, names in TAGS.items():
         for n in names:
-            if k.startswith("period"):
-                m = re.search(rf'<ix:nonNumeric[^>]*name="[\w-]+:{n}"[^>]*>(.*?)</ix:nonNumeric>', text, re.S)
-                if m:
-                    out[k] = re.sub(r"<[^>]+>", "", html.unescape(m.group(1))).strip()
-                    break
+            hit = next((found[x] for x in found if x.lower() == n.lower()), None)
+            if not hit:
                 continue
-            m = re.search(rf'<ix:nonFraction([^>]*name="[\w-]+:{n}"[^>]*)>(.*?)</ix:nonFraction>', text, re.S)
-            if m:
-                attrs, val = m.group(1), re.sub(r"<[^>]+>", "", m.group(2))
-                sc = re.search(r'scale="(-?\d+)"', attrs); sg = re.search(r'sign="(-)"', attrs)
-                out[k] = num(val, sc.group(1) if sc else 0, sg.group(1) if sg else "")
-                break
-    if not out:  # some integrated files are plain XBRL
-        out = parse_xbrl(text)
+            attrs, raw = hit
+            val = html.unescape(re.sub(r"<[^>]+>", "", raw)).strip()
+            if k.startswith("period"):
+                out[k] = val
+            else:
+                sc = re.search(r'scale\s*=\s*"(-?\d+)"', attrs, re.I)
+                neg = bool(re.search(r'sign\s*=\s*"-"', attrs)) or (val.startswith("(") and val.endswith(")"))
+                out[k] = num(val.strip("()"), sc.group(1) if sc else 0, "-" if neg else "")
+            break
+    if not any(k in out for k in ("revenue", "profit")):
+        out = {**parse_xbrl(text), **out}
+    if not any(k in out for k in ("revenue", "profit")):
+        names = sorted({x for x in found if re.search(r"revenue|profit|earning|income", x, re.I)})[:20]
+        out["debug"] = {"length": len(text), "elements": len(found), "names": names, "head": text[:300]}
     return out
 
 
@@ -136,20 +147,29 @@ def find(d, *words):
 
 
 # ------------------------------------------------------------------ per stock
-def stock(nse, sym):
+def stock(nse, sym, existing=None):
     from urllib.parse import quote
     q_sym = quote(sym, safe='')
     quarters, notes = [], []
-    # 1) older format (2017 - Dec 2024)
-    r = nse.get(f"{NSE}/api/corporates-financial-results?index=equities&symbol={q_sym}&period=Quarterly")
+    # 1) older format (2017 - Dec 2024): reuse what an earlier run already read
+    old = [q for q in (existing or {}).get("quarters", []) if q.get("format") == "xbrl" and q.get("profit") is not None]
+    if len(old) >= 12:
+        quarters = old
+        r = None
+    else:
+        r = nse.get(f"{NSE}/api/corporates-financial-results?index=equities&symbol={q_sym}&period=Quarterly")
     rows = []
-    if r:
+    if old and len(old) >= 12:
+        pass
+    elif r:
         try:
             rows = r.json(); rows = rows.get("data", rows) if isinstance(rows, dict) else rows
         except Exception:
             notes.append("old list not JSON")
     else:
         notes.append("old list refused")
+    if len(old) >= 12:
+        rows = []
     for x in rows or []:
         end = pdate(x.get("toDate"))
         url = str(x.get("xbrl") or "")
@@ -178,6 +198,8 @@ def stock(nse, sym):
         if not isinstance(x, dict):
             continue
         url = next((str(v) for k, v in x.items() if "xbrl" in k.lower() and str(v).startswith("http")), "")
+        if "GOVERNANCE" in url.upper():
+            continue
         ann = x.get("broadcast_Date") or find(x, "broadcast") or find(x, "creation")
         q = {"announced": str(ann or ""), "nature": "consolidated" if str(x.get("consolidated") or "").lower().startswith("consol") else
              ("standalone" if x.get("consolidated") else "unknown"), "audited": x.get("audited"), "source": url, "format": "integrated"}
@@ -209,8 +231,10 @@ def stock(nse, sym):
 
 
 def ok(d):
-    """Good enough: at least 12 quarters with profit figures."""
-    return sum(1 for q in d.get("quarters", []) if q.get("profit") is not None) >= 12
+    """Good enough: at least 12 quarters with profit figures, and the 2025+ results read too."""
+    qs = d.get("quarters", [])
+    new = [q for q in qs if q.get("format") == "integrated" and "GOVERNANCE" not in str(q.get("source", "")).upper()]
+    return sum(1 for q in qs if q.get("profit") is not None) >= 12 and all(q.get("profit") is not None for q in new)
 
 
 # ------------------------------------------------------------------ main
@@ -233,7 +257,8 @@ def main():
         if minutes() > MAX_MINUTES:
             print("Time limit reached, stopping here (next run carries on)."); break
         try:
-            d = stock(nse, s)
+            p = OUT / f"{s}.json"
+            d = stock(nse, s, json.loads(p.read_text()) if p.exists() else None)
         except Exception as ex:
             d = {"symbol": s, "quarters": [], "notes": [f"error {type(ex).__name__}: {ex}"]}
         (OUT / f"{s}.json").write_text(json.dumps(d, separators=(",", ":"), default=str))
@@ -243,12 +268,23 @@ def main():
         print(f"{s:<12} {n:>3} quarters with profit · {first} to {last} · {', '.join(d['notes']) or 'ok'}  [{minutes():.0f} min]")
         (done if ok(d) else failed).append(s)
         ran += 1
+    dbg = []
+    for s in syms[:]:
+        p = OUT / f"{s}.json"
+        if p.exists():
+            for q in json.loads(p.read_text()).get("quarters", []):
+                if q.get("debug"):
+                    dbg.append(f"- {s} {q.get('period_end')}: {json.dumps(q['debug'])[:600]}"); break
+        if len(dbg) >= 3:
+            break
     left = [s for s in syms if s not in done]
     lines = [f"# Fundamentals download · updated {datetime.utcnow():%Y-%m-%d %H:%M} UTC", "",
              f"- Large + mid caps: **{len(syms)}**", f"- Done: **{len([s for s in syms if s in done])}**",
              f"- Still to do or incomplete: **{len(left)}**", f"- This run: {ran} stocks in {minutes():.0f} minutes", ""]
     if failed:
         lines += ["Incomplete this run (will be retried next run):", ", ".join(failed), ""]
+    if dbg:
+        lines += ["Files that couldn't be read (for fixing the reader):"] + dbg + [""]
     lines += ["Run the workflow again until 'Still to do' is 0 (a few may stay incomplete: new listings with little history)."
               if left else "✅ All done."]
     (OUT / "_progress.md").write_text("\n".join(lines))
