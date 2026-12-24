@@ -105,6 +105,54 @@ def parse_xbrl(text):
     return out
 
 
+LABELS = {"revenue": [r"^revenue from operations$", r"^revenue from operations", r"^interest earned", r"^total revenue from operations"],
+          "total_income": [r"^total income$", r"^total income"],
+          "profit": [r"^total profit \(loss\) for (the )?period$", r"^profit \(loss\) for (the )?period$", r"^net profit \(loss\) for (the )?period",
+                     r"^profit \(loss\) for (the )?period", r"^total profit \(loss\) for (the )?period"],
+          "eps": [r"^basic earnings \(loss\) per share from continuing and discontinued operations",
+                  r"^basic earnings \(loss\) per share from continuing operations", r"^basic earnings per share", r"^basic eps"]}
+SCALE = {"lakh": 5, "lac": 5, "crore": 7, "million": 6, "thousand": 3, "billion": 9}
+
+
+def cell_text(c):
+    return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", c))).strip()
+
+
+def parse_html_table(text):
+    """Integrated filings shown as an HTML page of tables ('IndAS Details'): label cell, then 3-month value."""
+    rows = []
+    for tr in re.findall(r"<tr\b[^>]*>(.*?)</tr\s*>", text, re.S | re.I):
+        cells = [cell_text(c) for c in re.findall(r"<t[dh]\b[^>]*>(.*?)</t[dh]\s*>", tr, re.S | re.I)]
+        if cells:
+            rows.append(cells)
+    scale = 0
+    for cells in rows:
+        if any("rounding" in c.lower() for c in cells):
+            unit = " ".join(cells).lower()
+            scale = next((v for k, v in SCALE.items() if k in unit), 0)
+            break
+    out = {}
+    for key, pats in LABELS.items():
+        for pat in pats:
+            for cells in rows:
+                lab = next((i for i, c in enumerate(cells) if re.search(pat, c.lower())), None)
+                if lab is None:
+                    continue
+                for c in cells[lab + 1:]:
+                    v = c.replace(",", "").strip()
+                    neg = v.startswith("(") and v.endswith(")")
+                    v = v.strip("()")
+                    if re.fullmatch(r"-?\d+(\.\d+)?", v):
+                        x = float(v) * (1 if key == "eps" else 10 ** scale)
+                        out[key] = -x if neg else x
+                        break
+                if key in out:
+                    break
+            if key in out:
+                break
+    return out
+
+
 ELEM = re.compile(r'<([\w:.-]+)\b([^>]*?\bname\s*=\s*"[\w.-]+:(\w+)"[^>]*)>(.*?)</\1\s*>', re.S | re.I)
 
 
@@ -132,6 +180,8 @@ def parse_ixbrl(text):
             break
     if not any(k in out for k in ("revenue", "profit")):
         out = {**parse_xbrl(text), **out}
+    if not any(k in out for k in ("revenue", "profit")):
+        out = {**parse_html_table(text), **{k: v for k, v in out.items() if k != "debug"}}
     if not any(k in out for k in ("revenue", "profit")):
         names = sorted({x for x in found if re.search(r"revenue|profit|earning|income", x, re.I)})[:20]
         out["debug"] = {"length": len(text), "elements": len(found), "names": names, "head": text[:300]}
