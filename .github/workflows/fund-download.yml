@@ -1,16 +1,17 @@
 name: Fundamentals download
 
-# Manual only: Actions -> Fundamentals download -> Run workflow. Run it again until
-# fundamentals/_progress.md says all done. Each run carries on where the last one stopped.
+# Manual start: Actions -> Fundamentals download -> Run workflow. After each run it starts itself again
+# until all stocks are done (or a run makes no progress, e.g. NSE blocking). fundamentals/_progress.md shows status.
 on:
   workflow_dispatch:
     inputs:
       batch:
-        description: "How many stocks this run (40 takes about 1-1.5 hours)"
-        default: "40"
+        description: "Stocks per run (each run stops after about 5 hours anyway)"
+        default: "250"
 
 permissions:
   contents: write
+  actions: write
 
 concurrency:
   group: fund-download
@@ -28,8 +29,8 @@ jobs:
       - run: pip install requests pandas
       - run: python scripts/fund_download.py
         env:
-          BATCH: ${{ github.event.inputs.batch }}
-          MAX_MINUTES: "300"
+          BATCH: ${{ github.event.inputs.batch || '250' }}
+          MAX_MINUTES: "290"
       - name: Save downloaded data
         if: always()
         run: |
@@ -39,3 +40,14 @@ jobs:
           git commit -m "Fundamentals download"
           for i in 1 2 3; do git pull --rebase -q && git push -q && exit 0; sleep 5; done
           exit 1
+      - name: Start the next run if there is more to do
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$(cat fundamentals/_continue 2>/dev/null)" = "yes" ]; then
+            gh workflow run fund-download.yml --ref main -f batch="${{ github.event.inputs.batch || '250' }}"
+            echo "Next run started."
+          else
+            echo "Finished (or no progress this run) - not starting another run."
+          fi
