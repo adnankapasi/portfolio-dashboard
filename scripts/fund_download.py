@@ -235,7 +235,10 @@ def stock(nse, sym, existing=None):
         if f is None:
             q["error"] = "file refused"
         else:
-            q.update({k: v for k, v in parse_xbrl(f.text).items() if not k.startswith("period")})
+            vals = parse_xbrl(f.text)
+            if not any(k in vals for k in ("revenue", "profit")):
+                vals = parse_ixbrl(f.text)  # some older filings are web-page tables too
+            q.update({k: v for k, v in vals.items() if not k.startswith("period")})
         quarters.append(q)
     # 2) integrated filings (2025 onwards)
     r = nse.get(f"{NSE}/api/integrated-filing-results?index=equities&symbol={q_sym}&period=Quarterly")
