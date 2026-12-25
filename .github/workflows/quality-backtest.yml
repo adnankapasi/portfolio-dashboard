@@ -1,0 +1,29 @@
+name: Quality backtest
+
+# Manual only: Actions -> Quality backtest -> Run workflow. Saves quality_backtest.md (public data only).
+on:
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+jobs:
+  backtest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install yfinance pandas numpy
+      - run: python scripts/quality_backtest.py
+      - name: Save result
+        if: always()
+        run: |
+          git config user.name "dashboard-bot"; git config user.email "dashboard-bot@users.noreply.github.com"
+          git add quality_backtest.md || exit 0
+          git diff --cached --quiet && exit 0
+          git commit -m "Quality backtest results"
+          git pull --rebase -q || true
+          git push
