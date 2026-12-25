@@ -1,9 +1,9 @@
-# Fundamentals download · updated 2026-12-24 22:13 UTC
+# Fundamentals download · updated 2026-12-25 13:24 UTC
 
 - Large + mid caps: **250**
 - Done: **207**
 - Still to do or incomplete: **43**
-- This run: 243 stocks in 214 minutes
+- This run: 43 stocks in 10 minutes
 
 Incomplete this run (will be retried next run):
 DLF, ETERNAL, HDFCLIFE, POWERINDIA, IRFC, JIOFIN, SBILIFE, ENRIN, TATACAP, TMCV, VAML, AUBANK, ABBOTINDIA, ANTHEM, ASTERDM, BAJAJHFL, BHARTIHEXA, GROWW, COLPAL, DALBHARAT, EMBASSY, NYKAA, FACT, GVT&D, GMRAIRPORT, GICRE, GODREJIND, GODREJPROP, HDBFS, ICICILIFE, ICICIGI, ICICIAMC, IPCALAB, JSWINFRA, LGEINDIA, LENSKART, LICI, MEESHO, MCX, PAGEIND, PIRAMALFIN, SBICARD, THERMAX
